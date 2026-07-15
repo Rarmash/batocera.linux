@@ -1,0 +1,14 @@
+--- a/drivers/misc/sunxi-addr/sunxi-addr.c
++++ b/drivers/misc/sunxi-addr/sunxi-addr.c
+@@ -133,6 +133,11 @@
+ 		return -1;
+ 	}
+ 
++	if (!t->addr) {
++		ADDR_MGT_ERR("addr %s is not initialized", name);
++		return -1;
++	}
++
+ 	if (addr_parse(ADDR_FMT_VAL, t->addr, t->flag)) {
+ 		ADDR_MGT_ERR("addr parse fail(%s)", t->addr);
+ 		return -1;
