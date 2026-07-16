@@ -1,0 +1,96 @@
+#!/bin/sh
+
+BSP_MODULE="uwe5622_bsp_sdio"
+WIFI_MODULE="sprdwl_ng"
+BT_MODULE="sprdbt_tty"
+BT_ADDR_FILE="/userdata/bt_addr"
+
+module_loaded() {
+    grep -q "^$1 " /proc/modules
+}
+
+generate_bt_address() {
+    [ -s "$BT_ADDR_FILE" ] && return 0
+    [ -r /sys/class/net/wlan0/address ] || return 1
+
+    wifi_addr="$(cat /sys/class/net/wlan0/address)"
+
+    old_ifs="$IFS"
+    IFS=:
+    set -- $wifi_addr
+    IFS="$old_ifs"
+
+    [ "$#" -eq 6 ] || return 1
+
+    first=$(( (0x$1 | 0x02) & 0xfe ))
+    last=$(( 0x$6 ^ 0x01 ))
+
+    umask 077
+    printf '%02X:%s:%s:%s:%s:%02X\n' \
+        "$first" "$2" "$3" "$4" "$5" "$last" \
+        > "$BT_ADDR_FILE"
+}
+
+start_radio() {
+    modprobe cfg80211 2>/dev/null || true
+    modprobe uhid 2>/dev/null || true
+    modprobe hid_xpadneo 2>/dev/null || true
+
+    if ! module_loaded "$BSP_MODULE"; then
+        echo "Loading UWE5622 BSP"
+        modprobe "$BSP_MODULE" || return 1
+    fi
+
+    sleep 2
+
+    if ! module_loaded "$WIFI_MODULE"; then
+        echo "Loading UWE5622 Wi-Fi"
+        modprobe "$WIFI_MODULE" || return 1
+    fi
+
+    sleep 3
+
+    rfkill unblock wifi 2>/dev/null || true
+
+    # Preserve an existing address and its Bluetooth pairings.
+    # On a clean installation, derive a stable local address
+    # from the Wi-Fi MAC address.
+    generate_bt_address || true
+
+    if ! module_loaded "$BT_MODULE"; then
+        echo "Loading UWE5622 Bluetooth TTY"
+        modprobe "$BT_MODULE" || return 1
+    fi
+
+    i=0
+    while [ ! -e /dev/ttyBT0 ] && [ "$i" -lt 20 ]; do
+        sleep 1
+        i=$((i + 1))
+    done
+
+    if [ ! -e /dev/ttyBT0 ]; then
+        echo "UWE5622: /dev/ttyBT0 did not appear"
+        return 1
+    fi
+
+    return 0
+}
+
+case "$1" in
+    start)
+        start_radio
+        ;;
+    stop)
+        # Bluetooth shutdown and hciattach are handled by S32bluetooth.
+        ;;
+    restart|reload)
+        "$0" stop
+        "$0" start
+        ;;
+    *)
+        echo "Usage: $0 {start|stop|restart}"
+        exit 1
+        ;;
+esac
+
+exit $?
